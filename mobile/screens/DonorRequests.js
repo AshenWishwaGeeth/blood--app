@@ -8,6 +8,7 @@ import { useAuth } from "./context/AuthContext";  // Changed from "../context/Au
 
 export default function DonorRequests() {
   const { user, token } = useAuth();
+  // token may be null initially; disabling actions until it's ready prevents broken requests
   const [requests, setRequests] = useState([]);
   const [refreshing, setRefreshing] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -47,60 +48,68 @@ export default function DonorRequests() {
     loadRequests();
   }, []);
 
-  const acceptRequest = async (requestId) => {
-    Alert.alert(
-      "Accept Request",
-      "Are you sure you want to accept this blood request?",
-      [
-        { text: "Cancel", style: "cancel" },
+  // separate network call from confirmation dialog so we can log and manage state
+  const performAccept = async (requestId) => {
+    // ensure token header exists
+    if (!axios.defaults.headers.common['Authorization']) {
+      console.warn('Authorization header missing when accepting request');
+    }
+    setAcceptingId(requestId);
+    try {
+      console.log('Accepting request:', requestId);
+      const response = await axios.post(
+        `http://192.168.1.10:5000/api/donor/accept-request/${requestId}`,
+        {},
         {
-          text: "Accept",
-          onPress: async () => {
-            setAcceptingId(requestId);
-            try {
-              console.log('Accepting request:', requestId);
-              
-              const response = await axios.post(`http://192.168.1.10:5000/api/donor/accept-request/${requestId}`);
-              
-              console.log('Accept response:', response.data);
-              
-              Alert.alert(
-                "Success", 
-                "Request accepted successfully! The hospital will contact you soon.",
-                [{ text: "OK", onPress: () => loadRequests() }]
-              );
-              
-            } catch (error) {
-              console.error('Error accepting request:', error.response?.data || error.message);
-              
-              let errorMessage = "Failed to accept request";
-              
-              if (error.response) {
-                if (error.response.status === 400) {
-                  errorMessage = error.response.data?.message || "Blood type mismatch or request unavailable";
-                } else if (error.response.status === 401) {
-                  errorMessage = "Session expired. Please login again.";
-                } else if (error.response.status === 403) {
-                  errorMessage = "You don't have permission to accept this request.";
-                } else if (error.response.status === 404) {
-                  errorMessage = "Request not found or already accepted.";
-                } else if (error.response.data?.message) {
-                  errorMessage = error.response.data.message;
-                }
-              } else if (error.request) {
-                errorMessage = "Network error. Please check your connection.";
-              } else {
-                errorMessage = error.message;
-              }
-              
-              Alert.alert("Error", errorMessage);
-            } finally {
-              setAcceptingId(null);
-            }
-          }
+          headers: { Authorization: `Bearer ${token}` }
         }
-      ]
-    );
+      );
+      console.log('Accept response:', response.data);
+
+      // optimistic UI removal
+      setRequests(prev => prev.filter(r => r.id !== requestId));
+
+      Alert.alert(
+        'Success',
+        'Request accepted successfully! The hospital will contact you soon.',
+        [{ text: 'OK', onPress: () => loadRequests() }]
+      );
+    } catch (error) {
+      console.error('Error accepting request:', error.response?.status, error.response?.data || error.message);
+      let errorMessage = 'Failed to accept request';
+      if (error.response) {
+        switch (error.response.status) {
+          case 400:
+            errorMessage = error.response.data?.message || 'Blood type mismatch or request unavailable';
+            break;
+          case 401:
+            errorMessage = 'Session expired. Please login again.';
+            break;
+          case 403:
+            errorMessage = "You don't have permission to accept this request.";
+            break;
+          case 404:
+            errorMessage = 'Request not found or already accepted.';
+            break;
+          default:
+            if (error.response.data?.message) {
+              errorMessage = error.response.data.message;
+            }
+        }
+      } else if (error.request) {
+        errorMessage = 'Network error. Please check your connection.';
+      } else {
+        errorMessage = error.message;
+      }
+      Alert.alert('Error', errorMessage);
+    } finally {
+      setAcceptingId(null);
+    }
+  };
+
+  // directly perform acceptance; user has already tapped the button
+  const acceptRequest = (requestId) => {
+    performAccept(requestId);
   };
 
   const getUrgencyColor = (urgency) => {
@@ -145,9 +154,15 @@ export default function DonorRequests() {
       </View>
 
       <TouchableOpacity
-        style={[styles.acceptButton, acceptingId === item.id && styles.acceptButtonDisabled]}
-        onPress={() => acceptRequest(item.id)}
-        disabled={acceptingId === item.id}
+        style={[
+          styles.acceptButton,
+          (acceptingId === item.id || !token) && styles.acceptButtonDisabled
+        ]}
+        onPress={() => {
+          console.log('Accept button pressed for request', item.id);
+          acceptRequest(item.id);
+        }}
+        disabled={acceptingId === item.id || !token}
       >
         {acceptingId === item.id ? (
           <ActivityIndicator color="#fff" size="small" />

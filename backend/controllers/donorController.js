@@ -8,6 +8,8 @@ exports.getAvailableRequests = async (req, res) => {
       return res.status(400).json({ message: 'Blood type not found for user' });
     }
 
+    console.log('Fetching requests for blood type:', req.user.blood_type);
+    
     const [requests] = await db.execute(`
       SELECT br.*, u.name as hospital_name, u.address as hospital_address,
              u.phone as hospital_phone
@@ -24,6 +26,7 @@ exports.getAvailableRequests = async (req, res) => {
         br.request_date DESC
     `, [req.user.blood_type]);
 
+    console.log(`Found ${requests.length} requests`);
     res.json(requests);
   } catch (error) {
     console.error('Error in getAvailableRequests:', error);
@@ -54,57 +57,11 @@ exports.getDonations = async (req, res) => {
 
 // Accept a blood request
 exports.acceptRequest = async (req, res) => {
+  let connection;
   try {
     const { requestId } = req.params;
-
-    // Check if request exists and is pending
-    const [requests] = await db.execute(
-      'SELECT * FROM blood_requests WHERE id = ? AND status = "pending"',
-      [requestId]
-    );
-
-    if (requests.length === 0) {
-      return res.status(404).json({ message: 'Request not found or already accepted' });
-    }
-
-    const request = requests[0];
-
-    // Start transaction
-    const connection = await db.getConnection();
-    await connection.beginTransaction();
-
-    try {
-      // Create donation record
-      await connection.execute(
-        'INSERT INTO donations (donor_id, request_id, hospital_id, status) VALUES (?, ?, ?, ?)',
-        [req.user.id, requestId, request.hospital_id, 'scheduled']
-      );
-
-      // Update request status
-      await connection.execute(
-        'UPDATE blood_requests SET status = "accepted" WHERE id = ?',
-        [requestId]
-      );
-
-      await connection.commit();
-      connection.release();
-
-      res.json({ message: 'Request accepted successfully' });
-    } catch (error) {
-      await connection.rollback();
-      connection.release();
-      throw error;
-    }
-  } catch (error) {
-    console.error('Error in acceptRequest:', error);
-    res.status(500).json({ message: 'Server error', error: error.message });
-  }
-};
-
-// Accept a blood request
-exports.acceptRequest = async (req, res) => {
-  try {
-    const { requestId } = req.params;
+    
+    console.log('Accepting request:', requestId, 'for user:', req.user.id);
 
     // Check if request exists and is pending
     const [requests] = await db.execute(
@@ -135,37 +92,38 @@ exports.acceptRequest = async (req, res) => {
       return res.status(400).json({ message: 'You have already accepted this request' });
     }
 
-    // Start transaction
-    const connection = await db.getConnection();
+    // Get connection for transaction
+    connection = await db.getConnection();
     await connection.beginTransaction();
 
-    try {
-      // Create donation record
-      await connection.execute(
-        'INSERT INTO donations (donor_id, request_id, hospital_id, status) VALUES (?, ?, ?, ?)',
-        [req.user.id, requestId, request.hospital_id, 'accepted']
-      );
+    // Create donation record
+    await connection.execute(
+      'INSERT INTO donations (donor_id, request_id, hospital_id, status) VALUES (?, ?, ?, ?)',
+      [req.user.id, requestId, request.hospital_id, 'accepted']
+    );
 
-      // Update request status
-      await connection.execute(
-        'UPDATE blood_requests SET status = "accepted" WHERE id = ?',
-        [requestId]
-      );
+    // Update request status
+    await connection.execute(
+      'UPDATE blood_requests SET status = "accepted" WHERE id = ?',
+      [requestId]
+    );
 
-      await connection.commit();
-      connection.release();
-
-      res.json({ 
-        message: 'Request accepted successfully',
-        requestId: requestId 
-      });
-    } catch (error) {
-      await connection.rollback();
-      connection.release();
-      throw error;
-    }
+    await connection.commit();
+    
+    res.json({ 
+      message: 'Request accepted successfully',
+      requestId: requestId 
+    });
+    
   } catch (error) {
+    if (connection) {
+      await connection.rollback();
+    }
     console.error('Error in acceptRequest:', error);
     res.status(500).json({ message: 'Server error', error: error.message });
+  } finally {
+    if (connection) {
+      connection.release();
+    }
   }
 };
