@@ -29,7 +29,12 @@ exports.register = async (req, res) => {
 
     // Create token
     const token = jwt.sign(
-      { id: result.insertId, email, role },
+      { 
+        id: result.insertId, 
+        email, 
+        role,
+        blood_type 
+      },
       process.env.JWT_SECRET || 'your_jwt_secret',
       { expiresIn: '7d' }
     );
@@ -47,8 +52,8 @@ exports.register = async (req, res) => {
       }
     });
   } catch (error) {
-    console.error(error);
-    res.status(500).json({ message: 'Server error' });
+    console.error('Register error:', error);
+    res.status(500).json({ message: 'Server error', error: error.message });
   }
 };
 
@@ -77,7 +82,12 @@ exports.login = async (req, res) => {
 
     // Create token
     const token = jwt.sign(
-      { id: user.id, email: user.email, role: user.role },
+      { 
+        id: user.id, 
+        email: user.email, 
+        role: user.role,
+        blood_type: user.blood_type
+      },
       process.env.JWT_SECRET || 'your_jwt_secret',
       { expiresIn: '7d' }
     );
@@ -95,8 +105,8 @@ exports.login = async (req, res) => {
       }
     });
   } catch (error) {
-    console.error(error);
-    res.status(500).json({ message: 'Server error' });
+    console.error('Login error:', error);
+    res.status(500).json({ message: 'Server error', error: error.message });
   }
 };
 
@@ -114,7 +124,7 @@ exports.getProfile = async (req, res) => {
 
     res.json(users[0]);
   } catch (error) {
-    console.error(error);
-    res.status(500).json({ message: 'Server error' });
+    console.error('Get profile error:', error);
+    res.status(500).json({ message: 'Server error', error: error.message });
   }
 };

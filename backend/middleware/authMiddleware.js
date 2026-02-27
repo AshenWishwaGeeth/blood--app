@@ -9,9 +9,17 @@ const authMiddleware = (req, res, next) => {
 
   try {
     const decoded = jwt.verify(token, process.env.JWT_SECRET || 'your_jwt_secret');
-    req.user = decoded;
+    
+    req.user = {
+      id: decoded.id,
+      email: decoded.email,
+      role: decoded.role,
+      blood_type: decoded.blood_type
+    };
+    
     next();
   } catch (err) {
+    console.error('Auth middleware error:', err);
     res.status(401).json({ message: 'Token is not valid' });
   }
 };

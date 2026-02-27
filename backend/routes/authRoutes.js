@@ -9,15 +9,15 @@ router.post('/register', [
   body('email').isEmail().normalizeEmail(),
   body('password').isLength({ min: 6 }),
   body('role').isIn(['donor', 'hospital'])
-], authController.register);
+], authController.register);  // Make sure this is a function
 
 // Login route
 router.post('/login', [
   body('email').isEmail().normalizeEmail(),
   body('password').notEmpty()
-], authController.login);
+], authController.login);  // Make sure this is a function
 
 // Get profile route (protected)
-router.get('/profile', authMiddleware, authController.getProfile);
+router.get('/profile', authMiddleware, authController.getProfile);  // Make sure this is a function
 
 module.exports = router;

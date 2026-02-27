@@ -1,30 +1,51 @@
 import React, { useState, useEffect } from "react";
 import {
   View, Text, StyleSheet, FlatList,
-  TouchableOpacity, Alert, RefreshControl
+  TouchableOpacity, Alert, RefreshControl, ActivityIndicator
 } from "react-native";
 import axios from "axios";
+import { useAuth } from "./context/AuthContext";  // Changed from "../context/AuthContext"
 
 export default function DonorRequests() {
+  const { user, token } = useAuth();
   const [requests, setRequests] = useState([]);
   const [refreshing, setRefreshing] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [acceptingId, setAcceptingId] = useState(null);
 
+  // Set auth header for all axios requests
   useEffect(() => {
-    loadRequests();
-  }, []);
+    if (token) {
+      axios.defaults.headers.common['Authorization'] = `Bearer ${token}`;
+    }
+  }, [token]);
 
   const loadRequests = async () => {
     try {
+      console.log('Loading requests...');
       const res = await axios.get("http://192.168.1.10:5000/api/donor/requests");
+      console.log('Requests loaded:', res.data);
       setRequests(res.data);
     } catch (error) {
-      Alert.alert("Error", "Failed to load requests");
+      console.error('Error loading requests:', error.response?.data || error.message);
+      
+      let errorMessage = "Failed to load requests";
+      if (error.response?.status === 401) {
+        errorMessage = "Session expired. Please login again.";
+      } else if (error.response?.data?.message) {
+        errorMessage = error.response.data.message;
+      }
+      
+      Alert.alert("Error", errorMessage);
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
   };
+
+  useEffect(() => {
+    loadRequests();
+  }, []);
 
   const acceptRequest = async (requestId) => {
     Alert.alert(
@@ -35,12 +56,46 @@ export default function DonorRequests() {
         {
           text: "Accept",
           onPress: async () => {
+            setAcceptingId(requestId);
             try {
-              await axios.post(`http://192.168.1.10:5000/api/donor/accept-request/${requestId}`);
-              Alert.alert("Success", "Request accepted successfully");
-              loadRequests();
+              console.log('Accepting request:', requestId);
+              
+              const response = await axios.post(`http://192.168.1.10:5000/api/donor/accept-request/${requestId}`);
+              
+              console.log('Accept response:', response.data);
+              
+              Alert.alert(
+                "Success", 
+                "Request accepted successfully! The hospital will contact you soon.",
+                [{ text: "OK", onPress: () => loadRequests() }]
+              );
+              
             } catch (error) {
-              Alert.alert("Error", "Failed to accept request");
+              console.error('Error accepting request:', error.response?.data || error.message);
+              
+              let errorMessage = "Failed to accept request";
+              
+              if (error.response) {
+                if (error.response.status === 400) {
+                  errorMessage = error.response.data?.message || "Blood type mismatch or request unavailable";
+                } else if (error.response.status === 401) {
+                  errorMessage = "Session expired. Please login again.";
+                } else if (error.response.status === 403) {
+                  errorMessage = "You don't have permission to accept this request.";
+                } else if (error.response.status === 404) {
+                  errorMessage = "Request not found or already accepted.";
+                } else if (error.response.data?.message) {
+                  errorMessage = error.response.data.message;
+                }
+              } else if (error.request) {
+                errorMessage = "Network error. Please check your connection.";
+              } else {
+                errorMessage = error.message;
+              }
+              
+              Alert.alert("Error", errorMessage);
+            } finally {
+              setAcceptingId(null);
             }
           }
         }
@@ -49,7 +104,7 @@ export default function DonorRequests() {
   };
 
   const getUrgencyColor = (urgency) => {
-    switch (urgency) {
+    switch (urgency?.toLowerCase()) {
       case 'emergency': return '#d32f2f';
       case 'urgent': return '#f57c00';
       default: return '#388e3c';
@@ -59,16 +114,16 @@ export default function DonorRequests() {
   const renderRequest = ({ item }) => (
     <View style={styles.requestCard}>
       <View style={styles.requestHeader}>
-        <Text style={styles.hospitalName}>{item.hospital_name}</Text>
+        <Text style={styles.hospitalName}>{item.hospital_name || 'Hospital'}</Text>
         <View style={[styles.urgencyBadge, { backgroundColor: getUrgencyColor(item.urgency) }]}>
-          <Text style={styles.urgencyText}>{item.urgency}</Text>
+          <Text style={styles.urgencyText}>{item.urgency || 'normal'}</Text>
         </View>
       </View>
       
       <View style={styles.detailsContainer}>
         <View style={styles.detailRow}>
           <Text style={styles.label}>Blood Type:</Text>
-          <Text style={styles.value}>{item.blood_type}</Text>
+          <Text style={[styles.value, styles.bloodTypeText]}>{item.blood_type}</Text>
         </View>
         <View style={styles.detailRow}>
           <Text style={styles.label}>Units Needed:</Text>
@@ -78,34 +133,69 @@ export default function DonorRequests() {
           <Text style={styles.label}>Patient:</Text>
           <Text style={styles.value}>{item.patient_name || 'Not specified'}</Text>
         </View>
-        <Text style={styles.address}>{item.hospital_address}</Text>
+        {item.hospital_address && (
+          <Text style={styles.address}>📍 {item.hospital_address}</Text>
+        )}
+        {item.hospital_phone && (
+          <Text style={styles.phone}>📞 {item.hospital_phone}</Text>
+        )}
         <Text style={styles.date}>
           Requested: {new Date(item.request_date).toLocaleDateString()}
         </Text>
       </View>
 
       <TouchableOpacity
-        style={styles.acceptButton}
+        style={[styles.acceptButton, acceptingId === item.id && styles.acceptButtonDisabled]}
         onPress={() => acceptRequest(item.id)}
+        disabled={acceptingId === item.id}
       >
-        <Text style={styles.acceptButtonText}>Accept Request</Text>
+        {acceptingId === item.id ? (
+          <ActivityIndicator color="#fff" size="small" />
+        ) : (
+          <Text style={styles.acceptButtonText}>Accept Request</Text>
+        )}
       </TouchableOpacity>
     </View>
   );
+
+  if (loading) {
+    return (
+      <View style={styles.centerContainer}>
+        <ActivityIndicator size="large" color="#d32f2f" />
+        <Text style={styles.loadingText}>Loading requests...</Text>
+      </View>
+    );
+  }
 
   return (
     <View style={styles.container}>
       <FlatList
         data={requests}
         renderItem={renderRequest}
-        keyExtractor={(item) => item.id.toString()}
+        keyExtractor={(item) => item.id?.toString() || Math.random().toString()}
         contentContainerStyle={styles.list}
         refreshControl={
-          <RefreshControl refreshing={refreshing} onRefresh={loadRequests} />
+          <RefreshControl 
+            refreshing={refreshing} 
+            onRefresh={loadRequests}
+            colors={["#d32f2f"]}
+            tintColor="#d32f2f"
+          />
         }
         ListEmptyComponent={
           <View style={styles.emptyContainer}>
-            <Text style={styles.emptyText}>No blood requests available</Text>
+            <Text style={styles.emptyIcon}>🩸</Text>
+            <Text style={styles.emptyTitle}>No Blood Requests</Text>
+            <Text style={styles.emptyText}>
+              There are no blood requests available matching your blood type.
+              Check back later!
+            </Text>
+            <TouchableOpacity 
+              style={styles.refreshButton}
+              onPress={loadRequests}
+            >
+              <Text style={styles.refreshButtonText}>Refresh</Text>
+            </TouchableOpacity>
           </View>
         }
       />
@@ -118,6 +208,17 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: "#f5f5f5",
   },
+  centerContainer: {
+    flex: 1,
+    justifyContent: "center",
+    alignItems: "center",
+    backgroundColor: "#f5f5f5",
+  },
+  loadingText: {
+    marginTop: 10,
+    color: "#666",
+    fontSize: 16,
+  },
   list: {
     padding: 15,
   },
@@ -126,7 +227,11 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     padding: 15,
     marginBottom: 15,
-    elevation: 2,
+    elevation: 3,
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.1,
+    shadowRadius: 4,
   },
   requestHeader: {
     flexDirection: "row",
@@ -144,6 +249,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 3,
     borderRadius: 12,
+    marginLeft: 10,
   },
   urgencyText: {
     color: "#fff",
@@ -156,7 +262,8 @@ const styles = StyleSheet.create({
   },
   detailRow: {
     flexDirection: "row",
-    marginBottom: 5,
+    marginBottom: 8,
+    alignItems: "center",
   },
   label: {
     fontSize: 14,
@@ -169,10 +276,21 @@ const styles = StyleSheet.create({
     fontWeight: "500",
     flex: 1,
   },
+  bloodTypeText: {
+    fontSize: 16,
+    fontWeight: "bold",
+    color: "#d32f2f",
+  },
   address: {
     fontSize: 13,
-    color: "#999",
+    color: "#666",
     marginTop: 5,
+    marginBottom: 3,
+  },
+  phone: {
+    fontSize: 13,
+    color: "#666",
+    marginBottom: 5,
   },
   date: {
     fontSize: 12,
@@ -181,9 +299,14 @@ const styles = StyleSheet.create({
   },
   acceptButton: {
     backgroundColor: "#d32f2f",
-    padding: 12,
+    padding: 14,
     borderRadius: 8,
     alignItems: "center",
+    marginTop: 5,
+  },
+  acceptButtonDisabled: {
+    backgroundColor: "#999",
+    opacity: 0.7,
   },
   acceptButtonText: {
     color: "#fff",
@@ -193,10 +316,34 @@ const styles = StyleSheet.create({
   emptyContainer: {
     padding: 40,
     alignItems: "center",
+    justifyContent: "center",
+  },
+  emptyIcon: {
+    fontSize: 60,
+    marginBottom: 20,
+  },
+  emptyTitle: {
+    fontSize: 20,
+    fontWeight: "bold",
+    color: "#333",
+    marginBottom: 10,
   },
   emptyText: {
-    fontSize: 16,
-    color: "#999",
+    fontSize: 14,
+    color: "#666",
     textAlign: "center",
+    marginBottom: 20,
+    lineHeight: 20,
+  },
+  refreshButton: {
+    backgroundColor: "#d32f2f",
+    paddingHorizontal: 30,
+    paddingVertical: 12,
+    borderRadius: 25,
+  },
+  refreshButtonText: {
+    color: "#fff",
+    fontSize: 16,
+    fontWeight: "600",
   },
 });

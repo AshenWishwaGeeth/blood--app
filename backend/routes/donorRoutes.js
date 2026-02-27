@@ -3,12 +3,20 @@ const router = express.Router();
 const donorController = require('../controllers/donorController');
 const authMiddleware = require('../middleware/authMiddleware');
 
-// All donor routes are protected and role-specific
+// All donor routes are protected
 router.use(authMiddleware);
+
+// Check if user is a donor
 router.use((req, res, next) => {
   if (req.user.role !== 'donor') {
-    return res.status(403).json({ message: 'Access denied' });
+    return res.status(403).json({ message: 'Access denied. Donor only route.' });
   }
+  
+  // Check if donor has blood type
+  if (!req.user.blood_type) {
+    return res.status(400).json({ message: 'Blood type not set for this donor' });
+  }
+  
   next();
 });
 
